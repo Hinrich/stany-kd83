@@ -69,18 +69,20 @@ for p in products:
     name = p.get("ProductName", "")
     n = norm(name)
     by_cat = p.get("IDCategory", "").strip() in cat_ids
+    cn = norm(p.get("Category", ""))
+    by_catname = cn.startswith("pokemon") or cn.startswith("cyberpunk tcg")
     by_name = any(k in n for k in NAME_KEYS) and "cyberpunk 2077" not in n
-    if not (by_cat or by_name):
+    if not (by_cat or by_catname or by_name):
         continue
     out.append([
         p.get("IDProduct", ""), name, STATUS.get(p.get("IDAvailable", "").strip(), "NIEZNANY"),
-        p.get("InStock", ""), p.get("Price", ""), p.get("ReleaseDate", ""), p.get("Category", ""),
+        p.get("InStock", ""), p.get("Price", ""), p.get("ReleaseDate", ""), p.get("Category", ""), p.get("IDCategory", ""),
     ])
 
 os.makedirs("public", exist_ok=True)
 with open("public/rebel.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
-    w.writerow(["IDProduct", "ProductName", "Status", "InStock", "SCD_brutto", "ReleaseDate", "Category"])
+    w.writerow(["IDProduct", "ProductName", "Status", "InStock", "SCD_brutto", "ReleaseDate", "Category", "IDCategory"])
     w.writerows(out)
 if cat_rows:
     with open("public/categories.csv", "w", newline="", encoding="utf-8") as f:
