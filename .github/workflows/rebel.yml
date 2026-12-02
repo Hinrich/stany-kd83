@@ -1,0 +1,30 @@
+ YML
+name: rebel-stock
+on:
+  schedule:
+    - cron: "30 5,11 * * *"   # 05:30 i 11:30 UTC (ok. 06:30/12:30 zimą w Polsce)
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pobierz i przefiltruj plik Rebel
+        env:
+          REBEL_URL: ${{ secrets.REBEL_URL }}
+        run: python3 fetch_rebel.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4
