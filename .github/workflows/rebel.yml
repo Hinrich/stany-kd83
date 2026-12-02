@@ -1,4 +1,3 @@
- YML
 name: rebel-stock
 on:
   schedule:
