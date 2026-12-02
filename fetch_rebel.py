@@ -1,8 +1,13 @@
 import csv, io, os, sys, urllib.request, datetime, unicodedata
 
-UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/120 Safari/537.36"}
+UA = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
+    "Accept": "text/csv,application/octet-stream,text/plain,*/*;q=0.8",
+    "Accept-Language": "pl,en;q=0.8",
+    "Referer": "https://hurt.rebel.pl/",
+}
 CATEGORIES_URL = os.environ.get("REBEL_CATEGORIES_URL", "").strip() or "https://hurt.rebel.pl/export/categories"
-ROOT_NAMES = {"pokemon tcg", "cyberpunk tcg"}
+ROOT_KEYS = ("pokemon tcg", "cyberpunk tcg")
 NAME_KEYS = ("pokemon", "cyberpunk tcg", "edgerunners", "night city")
 
 
@@ -34,13 +39,16 @@ products = read_rows(text)
 cat_ids, cat_rows, cat_note = set(), [], "brak (filtr po nazwie)"
 try:
     ctext = download(CATEGORIES_URL)
-    if not ctext.startswith("IDCategory"):
+    print("Kategorie: pobrano %d znakow, poczatek: %r" % (len(ctext), ctext[:120]))
+    if "IDCategory" not in ctext[:200]:
         raise ValueError("to nie jest plik kategorii")
+    ctext = ctext[ctext.index("IDCategory"):]
     cats = read_rows(ctext)
     children = {}
     for c in cats:
         children.setdefault(c["IDParent"].strip(), []).append(c)
-    roots = [c for c in cats if norm(c["CategoryName"]) in ROOT_NAMES]
+    roots = [c for c in cats if any(k in norm(c["CategoryName"]) for k in ROOT_KEYS)]
+    print("Kategorie: %d wierszy, korzenie: %s" % (len(cats), [c["CategoryName"] for c in roots]))
     stack = [c["IDCategory"].strip() for c in roots]
     by_id = {c["IDCategory"].strip(): c for c in cats}
     while stack:
@@ -53,7 +61,7 @@ try:
     if cat_ids:
         cat_note = "%d kategorii (galezie: %s)" % (len(cat_ids), ", ".join(c["CategoryName"] for c in roots))
 except Exception as e:
-    print("Kategorie niedostepne:", e)
+    print("Kategorie niedostepne: %s: %s" % (type(e).__name__, e))
 
 STATUS = {"1": "W_MAGAZYNIE", "200": "PRZEDSPRZEDAZ", "255": "NIEDOSTEPNE"}
 out = []
