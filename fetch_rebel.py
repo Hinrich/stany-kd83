@@ -1,35 +1,86 @@
-import csv, io, os, sys, urllib.request, datetime
+import csv, io, os, sys, urllib.request, datetime, unicodedata
+
+UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/120 Safari/537.36"}
+CATEGORIES_URL = os.environ.get("REBEL_CATEGORIES_URL", "").strip() or "https://hurt.rebel.pl/export/categories"
+ROOT_NAMES = {"pokemon tcg", "cyberpunk tcg"}
+NAME_KEYS = ("pokemon", "cyberpunk tcg", "edgerunners", "night city")
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKD", s or "")
+    return "".join(c for c in s if not unicodedata.combining(c)).lower().strip()
+
+
+def download(url):
+    raw = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120).read()
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def read_rows(text):
+    head = text.splitlines()[0] if text else ""
+    delim = max([";", ",", "\t"], key=head.count)
+    return list(csv.DictReader(io.StringIO(text), delimiter=delim))
+
 
 url = os.environ.get("REBEL_URL", "").strip()
 if not url:
     sys.exit("Brak sekretu REBEL_URL")
-
-req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/120 Safari/537.36"})
-raw = urllib.request.urlopen(req, timeout=120).read()
-print("Pobrano bajtów:", len(raw))
-text = raw.decode("utf-8-sig", errors="replace")
+text = download(url)
 if not text.startswith("IDProduct"):
-    sys.exit("To nie jest plik CSV Rebel (pierwsze znaki: %r). Rebel prawdopodobnie blokuje ten serwer." % text[:40])
+    sys.exit("To nie jest plik CSV Rebel (brak naglowka IDProduct) - sprawdz REBEL_URL")
+products = read_rows(text)
 
-csv.field_size_limit(10**8)
-rows = list(csv.DictReader(io.StringIO(text)))
+# --- kategorie (opcjonalnie; przy bledzie zostaje filtr po nazwie) ---
+cat_ids, cat_rows, cat_note = set(), [], "brak (filtr po nazwie)"
+try:
+    ctext = download(CATEGORIES_URL)
+    if not ctext.startswith("IDCategory"):
+        raise ValueError("to nie jest plik kategorii")
+    cats = read_rows(ctext)
+    children = {}
+    for c in cats:
+        children.setdefault(c["IDParent"].strip(), []).append(c)
+    roots = [c for c in cats if norm(c["CategoryName"]) in ROOT_NAMES]
+    stack = [c["IDCategory"].strip() for c in roots]
+    by_id = {c["IDCategory"].strip(): c for c in cats}
+    while stack:
+        cid = stack.pop()
+        if cid in cat_ids:
+            continue
+        cat_ids.add(cid)
+        cat_rows.append(by_id[cid])
+        stack.extend(k["IDCategory"].strip() for k in children.get(cid, []))
+    if cat_ids:
+        cat_note = "%d kategorii (galezie: %s)" % (len(cat_ids), ", ".join(c["CategoryName"] for c in roots))
+except Exception as e:
+    print("Kategorie niedostepne:", e)
+
 STATUS = {"1": "W_MAGAZYNIE", "200": "PRZEDSPRZEDAZ", "255": "NIEDOSTEPNE"}
-
-def keep(r):
-    s = (r["ProductName"] + " " + r["Category"]).lower()
-    if "cyberpunk 2077" in s:
-        return False
-    return "pokémon" in s or "pokemon" in s or "cyberpunk tcg" in s or "edgerunners" in s or "night city" in s
+out = []
+for p in products:
+    name = p.get("ProductName", "")
+    n = norm(name)
+    by_cat = p.get("IDCategory", "").strip() in cat_ids
+    by_name = any(k in n for k in NAME_KEYS) and "cyberpunk 2077" not in n
+    if not (by_cat or by_name):
+        continue
+    out.append([
+        p.get("IDProduct", ""), name, STATUS.get(p.get("IDAvailable", "").strip(), "NIEZNANY"),
+        p.get("InStock", ""), p.get("Price", ""), p.get("ReleaseDate", ""), p.get("Category", ""),
+    ])
 
 os.makedirs("public", exist_ok=True)
-out = [r for r in rows if keep(r)]
 with open("public/rebel.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
     w.writerow(["IDProduct", "ProductName", "Status", "InStock", "SCD_brutto", "ReleaseDate", "Category"])
-    for r in out:
-        w.writerow([r["IDProduct"], r["ProductName"], STATUS.get(r["IDAvailable"], r["IDAvailable"]),
-                    r["InStock"], r["Price"], r["ReleaseDate"], r["Category"]])
-# celowo NIE zapisujemy kolumny Trade (cena hurtowa z rabatem)
-with open("public/status.txt", "w") as f:
-    f.write("Wygenerowano UTC: %s\nProdukty w pliku: %d z %d\n" % (datetime.datetime.utcnow().isoformat(timespec="seconds"), len(out), len(rows)))
-print("Zapisano", len(out), "produktów")
+    w.writerows(out)
+if cat_rows:
+    with open("public/categories.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["IDCategory", "IDParent", "CategoryName"])
+        for c in sorted(cat_rows, key=lambda c: int(c["IDCategory"]) if c["IDCategory"].strip().isdigit() else 0):
+            w.writerow([c["IDCategory"], c["IDParent"], c["CategoryName"]])
+with open("public/status.txt", "w", encoding="utf-8") as f:
+    f.write("Wygenerowano UTC: %s\nProdukty w pliku: %d z %d\nKategorie: %s\n" % (
+        datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M"), len(out), len(products), cat_note))
+print("OK", len(out), "z", len(products), "|", cat_note)
