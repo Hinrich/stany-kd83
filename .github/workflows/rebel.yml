@@ -1,7 +1,9 @@
 name: rebel-stock
 on:
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "17 3 * * *"
+    - cron: "47 4 * * *"
+    - cron: "*/5 * * * *"   # TEST, usunąć po sprawdzeniu
   workflow_dispatch: {}
 permissions:
   contents: read
